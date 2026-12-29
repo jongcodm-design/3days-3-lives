@@ -175,6 +175,7 @@ button:disabled {
     <button id="skip" type="button">Skip to the box</button>
     <button id="replay" type="button">Replay</button>
   </div>
+  <audio id="bookMusic" src="totoong-tayo.mp3" loop preload="metadata" playsinline aria-hidden="true"></audio>
   <script>
 console.warn('Scripts "build/three.js" and "build/three.min.js" are deprecated with r150+, and will be removed with r160. Please use ES Modules or alternatives: https://threejs.org/docs/index.html#manual/en/introduction/Installation'),
 /**
@@ -535,6 +536,76 @@ for (let i = 0; i < P.length; i += 3 * 97) points.push(new V(P[i], P[i + 1], P[i
 return { mesh, points };
 };
 
+</script>
+  <script>
+/* Book soundtrack — “Totoong tayo” (totoong-tayo.mp3, looped).
+   Starts when she opens the notebook (the tap that opens the cover is the user gesture browsers need),
+   fades out and stops when the book is closed, and starts from the top next time it is opened. */
+(() => {
+  const audio = document.getElementById('bookMusic');
+  const LEVEL = 0.82, FADE_IN = 1400, FADE_OUT = 550;
+  let want = false, warm = false, blocked = false, fade = 0, vol = 0;
+
+  const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+  audio.loop = true;
+  audio.volume = 0;
+  function setVol(v) { vol = v; try { audio.volume = clamp01(v); } catch { /* ignore */ } }
+  function stopFade() { if (fade) { cancelAnimationFrame(fade); fade = 0; } }
+  function fadeTo(to, ms, done) {
+    stopFade();
+    const from = vol, t0 = performance.now();
+    if (!(ms > 0)) { setVol(to); if (done) done(); return; }
+    const step = () => {
+      const k = clamp01((performance.now() - t0) / ms);
+      setVol(from + (to - from) * k * (2 - k));
+      if (k < 1) fade = requestAnimationFrame(step);
+      else { fade = 0; if (done) done(); }
+    };
+    fade = requestAnimationFrame(step);
+  }
+  function warmUp() {                                     // start buffering as soon as the box is opened
+    if (warm) return;
+    warm = true;
+    try { audio.preload = 'auto'; audio.load(); } catch { /* ignore */ }
+  }
+  function start() {                                      // called from the tap that opens the book
+    want = true; blocked = false;
+    stopFade();
+    try { audio.pause(); } catch { /* ignore */ }
+    try { audio.currentTime = 0; } catch { /* ignore */ }
+    setVol(0);
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => { blocked = true; });  // autoplay policy blocked it: retried on the next tap
+  }
+  function stop() {
+    if (!want) return;
+    want = false;
+    const finish = () => {
+      if (want) return;
+      stopFade();
+      try { audio.pause(); audio.currentTime = 0; } catch { /* ignore */ }
+      setVol(0);
+    };
+    if (audio.paused) finish(); else fadeTo(0, FADE_OUT, finish);
+  }
+  function retry() {                                      // if the first play() was blocked, the next tap starts it
+    if (!want || !blocked) return;
+    blocked = false;
+    const p = audio.play();
+    if (p && p.then) p.then(() => { if (want && vol < LEVEL) fadeTo(LEVEL, FADE_IN); }).catch(() => { blocked = true; });
+  }
+  audio.addEventListener('playing', () => { if (want) fadeTo(LEVEL, FADE_IN); else stop(); });
+  document.addEventListener('pointerdown', retry, true);
+  document.addEventListener('pointerup', retry, true);
+  document.addEventListener('touchend', retry, true);
+  document.addEventListener('click', retry, true);
+  document.addEventListener('keydown', retry, true);
+
+  window.BookMusic = { start, stop, warm: warmUp, get state() {
+    return { want, warm, blocked, paused: audio.paused, loop: audio.loop, time: +audio.currentTime.toFixed(2),
+      duration: +(audio.duration || 0).toFixed(2), volume: +vol.toFixed(2), src: (audio.currentSrc || audio.src).split('/').pop(), error: audio.error ? audio.error.code : 0 };
+  } };
+})();
 </script>
   <script>
 /* Parts 2 and 3: table, red box, red notebook and its pages */
@@ -1120,10 +1191,10 @@ function press(what, e) {
   if (readAt !== null) {
     const r = canvas.getBoundingClientRect();
     flip(e.clientX - r.left > r.width / 2 ? 1 : -1);
-  } else if (what === 'box') openAt = clock;
+  } else if (what === 'box') { openAt = clock; if (window.BookMusic) BookMusic.warm(); }
   else if (what === 'book') {
     if (pickAt === null) { pickAt = clock; hover = null; }
-    else if (clock > pickAt + 1.8) { readAt = clock; hover = null; }
+    else if (clock > pickAt + 1.8) { readAt = clock; hover = null; if (window.BookMusic) BookMusic.start(); }
   }
 }
 canvas.addEventListener('pointerdown', e => {
@@ -1157,9 +1228,10 @@ $('next').onclick = () => flip(1);
 function restart(at) {
   start = performance.now() - at * 1000; last = at;
   openAt = pickAt = readAt = lidAt = shutAt = dropAt = turn = hover = null; page = 0; lift = peek = drag = tilt = 0;
+  if (window.BookMusic) BookMusic.stop();
 }
 $('back').onclick = () => {
-  if (readAt !== null) { readAt = turn = null; shutAt = clock; page = 0; }
+  if (readAt !== null) { readAt = turn = null; shutAt = clock; page = 0; if (window.BookMusic) BookMusic.stop(); }
   else if (pickAt !== null) { pickAt = shutAt = null; dropAt = clock; }
   else if (openAt !== null) { openAt = dropAt = null; lidAt = clock; }
   else restart(10);
